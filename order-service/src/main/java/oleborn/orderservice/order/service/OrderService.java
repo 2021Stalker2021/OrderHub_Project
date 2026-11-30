@@ -14,9 +14,9 @@ import oleborn.orderservice.order.domain.dto.PaymentResponseDto;
 import oleborn.orderservice.order.exception.NotFoundOrderException;
 import oleborn.orderservice.order.exception.OrderCreatedException;
 import oleborn.orderservice.order.metrics.annotation.BusinessMetric;
+import oleborn.orderservice.order.producer.NotificationProducer;
 import oleborn.orderservice.order.repository.OrderRepository;
 import org.slf4j.MDC;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,8 +30,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class OrderService {
 
     private final OrderRepository orderRepository;
-    private final ApplicationEventPublisher eventPublisher;
     private final PaymentService paymentService;
+    private final NotificationProducer notificationProducer;
 
     private final AtomicBoolean failureMode = new AtomicBoolean(false);
     private final Random random = new Random();
@@ -64,11 +64,13 @@ public class OrderService {
                     .toList();
 
             Order order = new Order(items);
+
+            //сначала всегда PENDING, потому что не знаем как закончится
             order.setStatus(OrderStatus.PENDING);
 
             Order savedOrder = orderRepository.saveAndFlush(order);
 
-            log.info("Заказ создан id: {}, с статусом PENDING", savedOrder.getId());
+            log.info("Заказ {} создан со статусом PENDING", savedOrder.getId());
 
 //            //синхронный вариант
 //            paymentService.processPaymentFeign(savedOrder);
@@ -77,31 +79,40 @@ public class OrderService {
             PaymentResponseDto response = paymentService.processPaymentResilience4j(savedOrder).get();
 
             if (response.isRequiredPendingProcess()) {
-                log.info("Заказ не был сразу оплачен, id: {}, пойдет на повторную оплату", savedOrder.getId());
+
+                orderRepository.save(savedOrder);
+
+                log.info("Заказ {} сохранен с статусом PENDING", savedOrder.getId());
+
             } else if (response.isSuccessful()) {
-                order.setStatus(OrderStatus.PAID);
-                orderRepository.saveAndFlush(order);
 
-                log.info("Заказ id: {}, был сразу оплачен и сохранен", savedOrder.getId());
+                savedOrder.setStatus(OrderStatus.PAID);
+                orderRepository.saveAndFlush(savedOrder);
 
-                eventPublisher.publishEvent(OrderCreatedEvent.of(
+                log.info("Оплата заказа {} успешно проведена", savedOrder.getId());
+
+                notificationProducer.sendOrderNotification(
+                        OrderCreatedEvent.of(
                                 savedOrder.getId(),
                                 MDC.getCopyOfContextMap()
                         )
                 );
 
-            } else {
-                order.setStatus(OrderStatus.CANCELLED);
-                orderRepository.saveAndFlush(order);
+                log.debug("Отправлено инфо о заказе, id: {}", savedOrder.getId());
 
-                log.warn("Бизнес ошибка оплаты заказа id: {}, причина: {}", savedOrder.getId(), response.message());
+            } else {
+                // Бизнес-ошибка (недостаточно средств и т.п.)
+                savedOrder.setStatus(OrderStatus.CANCELLED);
+                orderRepository.save(savedOrder);
+
+                log.warn("Бизнес-ошибка оплаты заказа {}: {}", savedOrder.getId(), response.message());
             }
 
             MDC.put("order_id", savedOrder.getId().toString());
             MDC.put("total_amount", savedOrder.getTotalPrice().toString());
             MDC.put("order_status", savedOrder.getStatus().toString());
 
-            log.debug("Отправляем инфо о заказе, id: {}", savedOrder.getId());
+            log.debug("Все успешно сохранено");
 
             // Теги добавятся в order.creation span
             Span.current().setAttribute("order.id", savedOrder.getId());
@@ -110,8 +121,8 @@ public class OrderService {
 
         } catch (Exception e) {
             Throwable cause = e.getCause();
-            log.error("Ошибка при оплате заказа {}", cause.getMessage());
-            throw new OrderCreatedException("Order created error: " + cause.getMessage());
+            log.error("Ошибка при оформлении заказа {}", cause.getMessage());
+            throw new OrderCreatedException("Error: " + cause.getMessage());
         } finally {
             MDC.remove("order_id");
             MDC.remove("total_amount");
