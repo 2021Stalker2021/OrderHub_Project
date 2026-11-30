@@ -17,7 +17,7 @@ processors:
             - equals:
                 container.name: "order_service"
             - equals:
-                container.name: "notification_service"
+                container.name: "notification-service"
             - equals:
                 container.name: "payment-service"
 
