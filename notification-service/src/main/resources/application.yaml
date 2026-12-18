@@ -5,27 +5,23 @@ spring:
   profiles:
     active: elk
 
-  rabbitmq:
-    host: ${SPRING_RABBITMQ_HOST}
-    port: ${SPRING_RABBITMQ_PORT}
-    username: ${SPRING_RABBITMQ_USERNAME}
-    password: ${SPRING_RABBITMQ_PASSWORD}
-    connection-timeout: 5s
-    requested-heartbeat: 30s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+      #    нужен для отправки сообщений по ретраю и DLT
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      compression-type: gzip   # или lz4, или zstd, чтобы избежать работы с snappy
+    consumer:
+      group-id: notification-service-group
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
 
-    listener:
-      simple:
-        prefetch: 10
-        concurrency: 3
-        max-concurrency: 10
-        acknowledge-mode: auto                # подтверждение после успешной обработки
-        default-requeue-rejected: false       # poison -> DQL
-        retry:
-          enabled: true
-          initial-interval: 2s
-          max-attempts: 3
-          multiplier: 2.0
-          max-interval: 10s
+app:
+  topic:
+    order-create-topic: "order.created"
 
 server:
   port: 8082
