@@ -42,26 +42,21 @@ spring:
         await-termination: true
         await-termination-period: 60s
 
-  rabbitmq:
-    host: ${SPRING_RABBITMQ_HOST}
-    port: ${SPRING_RABBITMQ_PORT}
-    username: ${SPRING_RABBITMQ_USERNAME}
-    password: ${SPRING_RABBITMQ_PASSWORD}
-    connection-timeout: 5s
-    requested-heartbeat: 30s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      retries: 3
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      compression-type: gzip
+      properties:
+        enable.idempotence: true
+        spring.json.add.type.headers: true
 
-    # Publisher
-    publisher-confirm-type: correlated   # асинхронные подтверждения с корреляцией
-    publisher-returns: true              # возвращать недоставленные сообщения
-
-    template:
-      mandatory: true                    # требовать доставки в очередь
-      retry:
-        enabled: true
-        initial-interval: 1s
-        max-attempts: 3
-        multiplier: 2.0
-        max-interval: 10s
+app:
+  topic:
+    order-create-topic: "order.created"
 
 server:
   port: 8081
