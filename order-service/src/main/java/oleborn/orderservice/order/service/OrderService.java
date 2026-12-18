@@ -14,12 +14,13 @@ import oleborn.orderservice.order.domain.dto.PaymentResponseDto;
 import oleborn.orderservice.order.exception.NotFoundOrderException;
 import oleborn.orderservice.order.exception.OrderCreatedException;
 import oleborn.orderservice.order.metrics.annotation.BusinessMetric;
-import oleborn.orderservice.order.producer.NotificationProducer;
+import oleborn.orderservice.order.producer.KafkaNotificationProducer;
 import oleborn.orderservice.order.repository.OrderRepository;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,7 +32,8 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final PaymentService paymentService;
-    private final NotificationProducer notificationProducer;
+//    private final NotificationProducer notificationProducer;
+    private final KafkaNotificationProducer kafkaNotificationProducer;
 
     private final AtomicBoolean failureMode = new AtomicBoolean(false);
     private final Random random = new Random();
@@ -87,14 +89,15 @@ public class OrderService {
             } else if (response.isSuccessful()) {
 
                 savedOrder.setStatus(OrderStatus.PAID);
-                orderRepository.saveAndFlush(savedOrder);
+                orderRepository.save(savedOrder);
 
                 log.info("Оплата заказа {} успешно проведена", savedOrder.getId());
 
-                notificationProducer.sendOrderNotification(
-                        OrderCreatedEvent.of(
-                                savedOrder.getId(),
-                                MDC.getCopyOfContextMap()
+                kafkaNotificationProducer.sendOrderCreateEvent(
+                        new OrderCreatedEvent(
+                                order.getId(),
+                                MDC.getCopyOfContextMap(),
+                                LocalDateTime.now()
                         )
                 );
 
